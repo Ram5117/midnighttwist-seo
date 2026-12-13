@@ -2,7 +2,7 @@ name: After Hour Tales SEO Manager
 
 on:
   schedule:
-    - cron: '0 */3 * * *'
+    - cron: '*/15 * * * *'
   workflow_dispatch:
     inputs:
       mode:
@@ -47,6 +47,7 @@ jobs:
         run: python seo_updater.py
 
       - name: Save updated state to repo
+        if: ${{ ! cancelled() }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
