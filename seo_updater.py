@@ -15,12 +15,39 @@ RELEVANT_KEYWORDS = (
     "copy", "content", "story", "growth"
 )
 
+MODELS_TO_TRY = [
+    "gemini-3.8-flash",
+    "gemini-4-hydrogen",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-2.5-flash-lite",
+]
+
+
+class QuotaExhaustedError(Exception):
+    pass
+
 
 class VideoSEO(BaseModel):
     yt_title: str
     yt_description: str
     yt_tags: list[str]
     ig_caption: str
+
+
+def get_api_keys() -> list[str]:
+    multi = os.environ.get("GEMINI_API_KEYS", "")
+    single = os.environ.get("GEMINI_API_KEY", "")
+    raw = f"{multi},{single}"
+    keys = []
+    for k in raw.split(","):
+        cleaned = k.strip()
+        if cleaned and cleaned not in keys:
+            keys.append(cleaned)
+    if not keys:
+        raise RuntimeError("No Gemini API key found in GEMINI_API_KEYS or GEMINI_API_KEY.")
+    return keys
 
 
 def fetch_repo_skills(repo: str, headers: dict, custom_filter: list[str]) -> list[str]:
@@ -44,28 +71,22 @@ def fetch_repo_skills(repo: str, headers: dict, custom_filter: list[str]) -> lis
         ]
 
     if custom_filter:
-        matched = [
-            p for p in skill_files
-            if any(k in p.lower() for k in custom_filter)
-        ]
+        matched = [p for p in skill_files if any(k in p.lower() for k in custom_filter)]
     elif len(skill_files) > 6:
-        matched = [
-            p for p in skill_files
-            if any(k in p.lower() for k in RELEVANT_KEYWORDS)
-        ]
+        matched = [p for p in skill_files if any(k in p.lower() for k in RELEVANT_KEYWORDS)]
     else:
         matched = skill_files
 
     selected_paths = matched or skill_files
     loaded_chunks = []
 
-    for path in selected_paths[:10]:
+    for path in selected_paths[:6]:
         content_url = f"https://api.github.com/repos/{repo}/contents/{path}"
         c_res = requests.get(content_url, headers=headers, timeout=15)
         if c_res.status_code != 200:
             continue
         text = base64.b64decode(c_res.json()["content"]).decode("utf-8", errors="ignore")
-        loaded_chunks.append(f"--- SKILL SOURCE: {repo}/{path} ---\n{text}")
+        loaded_chunks.append(f"--- SKILL: {repo}/{path} ---\n{text[:2200]}")
         print(f"Loaded skill: {repo}/{path}")
 
     return loaded_chunks
@@ -98,8 +119,7 @@ def load_all_external_skills() -> str:
     if not all_chunks:
         raise RuntimeError("No skill files could be loaded from SKILL_REPOS.")
 
-    combined = "\n\n".join(all_chunks)
-    return combined[:28000]
+    return "\n\n".join(all_chunks)[:12000]
 
 
 def load_processed():
@@ -114,25 +134,53 @@ def save_processed(data):
         json.dump(data, f, indent=2)
 
 
-def generate_seo(skill_rules: str, raw_notes: str) -> VideoSEO:
-    client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+def append_ig_caption(entry: str):
+    file_exists = os.path.exists("ig_seo_captions.md")
+    with open("ig_seo_captions.md", "a", encoding="utf-8") as f:
+        if not file_exists:
+            f.write("# Ready-to-Paste Instagram Captions\n\n")
+        f.write(entry + "\n")
+
+
+def generate_seo(skill_rules: str, raw_notes: str, api_keys: list[str]) -> VideoSEO:
     prompt = (
-        "Follow the combined SEO and social media skill instructions below to generate "
-        "optimized YouTube Shorts and Instagram Reels metadata for the thriller storytelling "
-        "channel MidnightTwist. Keep curiosity high without spoiling plot twists.\n\n"
+        "Follow the SEO and social media skill rules below to generate optimized "
+        "YouTube Shorts and Instagram Reels metadata for the thriller storytelling "
+        "channel MidnightTwist. Build curiosity without spoiling plot twists.\n\n"
         f"=== EXTERNAL GITHUB SKILLS ===\n{skill_rules}\n\n"
         f"=== CURRENT VIDEO DETAILS ===\n{raw_notes}"
     )
 
-    response = client.models.generate_content(
-        model="gemini-2.5-flash",
-        contents=prompt,
-        config={
-            "response_mime_type": "application/json",
-            "response_schema": VideoSEO,
-        },
-    )
-    return VideoSEO.model_validate_json(response.text)
+    last_error = None
+    for key_idx, api_key in enumerate(api_keys, start=1):
+        client = genai.Client(api_key=api_key)
+        for model_name in MODELS_TO_TRY:
+            try:
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                    config={
+                        "response_mime_type": "application/json",
+                        "response_schema": VideoSEO,
+                    },
+                )
+                return VideoSEO.model_validate_json(response.text)
+            except Exception as exc:
+                last_error = exc
+                err_str = str(exc).lower()
+                if (
+                    "429" in err_str
+                    or "404" in err_str
+                    or "resource_exhausted" in err_str
+                    or "quota" in err_str
+                    or "not found" in err_str
+                ):
+                    print(f"Skipping Key #{key_idx} ({model_name}): {exc}")
+                    time.sleep(3)
+                    continue
+                raise
+
+    raise QuotaExhaustedError(f"All Gemini keys and fallback models hit limits: {last_error}")
 
 
 def get_channel_video_ids(youtube, max_videos=150):
@@ -160,20 +208,7 @@ def get_channel_video_ids(youtube, max_videos=150):
     return video_ids
 
 
-def write_ig_captions(entries: list[str], overwrite: bool = False):
-    if not entries:
-        return
-    file_exists = os.path.exists("ig_seo_captions.md")
-    file_mode = "w" if overwrite or not file_exists else "a"
-    with open("ig_seo_captions.md", file_mode, encoding="utf-8") as f:
-        if file_mode == "w":
-            f.write("# Ready-to-Paste Instagram Captions\n\n")
-        else:
-            f.write("\n")
-        f.write("\n".join(entries))
-
-
-def sync_youtube(skill_rules, processed, mode):
+def sync_youtube(skill_rules, processed, mode, api_keys):
     creds = Credentials(
         token=None,
         refresh_token=os.environ["YT_REFRESH_TOKEN"],
@@ -183,13 +218,22 @@ def sync_youtube(skill_rules, processed, mode):
     )
     youtube = build("youtube", "v3", credentials=creds)
 
-    limit = 150 if mode == "all_videos" else 10
-    video_ids = get_channel_video_ids(youtube, max_videos=limit)
-    ig_entries = []
+    if mode == "all_videos":
+        processed["yt"] = []
+        save_processed(processed)
+
+    fetch_limit = 150 if mode in ("all_videos", "resume_all") else 10
+    batch_cap = 20 if mode in ("all_videos", "resume_all") else 5
+
+    video_ids = get_channel_video_ids(youtube, max_videos=fetch_limit)
+    updated_count = 0
 
     for video_id in reversed(video_ids):
-        if mode == "new_only" and video_id in processed["yt"]:
+        if video_id in processed["yt"]:
             continue
+        if updated_count >= batch_cap:
+            print(f"Reached batch cap ({batch_cap} videos). Run 'resume_all' next to continue.")
+            break
 
         vid_res = youtube.videos().list(part="snippet", id=video_id).execute()
         if not vid_res.get("items"):
@@ -200,7 +244,8 @@ def sync_youtube(skill_rules, processed, mode):
             f"Title: {snippet.get('title', '')}\n"
             f"Description: {snippet.get('description', '')}"
         )
-        seo = generate_seo(skill_rules, raw_notes)
+
+        seo = generate_seo(skill_rules, raw_notes, api_keys)
 
         snippet["title"] = seo.yt_title[:100]
         snippet["description"] = seo.yt_description
@@ -211,57 +256,70 @@ def sync_youtube(skill_rules, processed, mode):
             body={"id": video_id, "snippet": snippet},
         ).execute()
 
-        if video_id not in processed["yt"]:
-            processed["yt"].append(video_id)
+        processed["yt"].append(video_id)
+        save_processed(processed)
+        append_ig_caption(f"### {seo.yt_title} (`{video_id}`)\n```text\n{seo.ig_caption}\n```")
 
-        ig_entries.append(
-            f"### {seo.yt_title} (`{video_id}`)\n```text\n{seo.ig_caption}\n```\n"
-        )
-        print(f"Updated YouTube SEO [{video_id}]: {seo.yt_title}")
-        time.sleep(1)
-
-    write_ig_captions(ig_entries, overwrite=True)
+        updated_count += 1
+        print(f"[{updated_count}] Updated YouTube SEO [{video_id}]: {seo.yt_title}")
+        time.sleep(12)
 
 
-def sync_instagram(skill_rules, processed, mode):
+def sync_instagram(skill_rules, processed, mode, api_keys):
     ig_id = os.environ.get("IG_ACCOUNT_ID")
     ig_token = os.environ.get("IG_ACCESS_TOKEN")
     if not ig_id or not ig_token:
         return
 
-    limit = 50 if mode == "all_videos" else 10
+    if mode == "all_videos":
+        processed["ig"] = []
+        save_processed(processed)
+
+    fetch_limit = 50 if mode in ("all_videos", "resume_all") else 10
+    batch_cap = 15 if mode in ("all_videos", "resume_all") else 5
+
     res = requests.get(
         f"https://graph.facebook.com/v21.0/{ig_id}/media",
         params={
             "fields": "id,caption,permalink",
-            "limit": limit,
+            "limit": fetch_limit,
             "access_token": ig_token,
         },
         timeout=15,
     ).json()
 
-    ig_entries = []
+    updated_count = 0
     for post in reversed(res.get("data", [])):
         media_id = post["id"]
-        if mode == "new_only" and media_id in processed["ig"]:
+        if media_id in processed["ig"]:
             continue
+        if updated_count >= batch_cap:
+            break
 
-        seo = generate_seo(skill_rules, f"Instagram Reel caption: {post.get('caption', '')}")
-        if media_id not in processed["ig"]:
-            processed["ig"].append(media_id)
-
-        ig_entries.append(
-            f"### Reel ({post.get('permalink', media_id)})\n```text\n{seo.ig_caption}\n```\n"
+        seo = generate_seo(
+            skill_rules,
+            f"Instagram Reel caption: {post.get('caption', '')}",
+            api_keys,
         )
-        time.sleep(1)
+        processed["ig"].append(media_id)
+        save_processed(processed)
+        append_ig_caption(
+            f"### Reel ({post.get('permalink', media_id)})\n```text\n{seo.ig_caption}\n```"
+        )
 
-    write_ig_captions(ig_entries, overwrite=False)
+        updated_count += 1
+        print(f"[{updated_count}] Generated Instagram SEO [{media_id}]")
+        time.sleep(12)
 
 
 if __name__ == "__main__":
     run_mode = os.environ.get("RUN_MODE", "new_only")
+    api_keys = get_api_keys()
     skill_rules = load_all_external_skills()
     processed = load_processed()
-    sync_youtube(skill_rules, processed, run_mode)
-    sync_instagram(skill_rules, processed, run_mode)
-    save_processed(processed)
+
+    try:
+        sync_youtube(skill_rules, processed, run_mode, api_keys)
+        sync_instagram(skill_rules, processed, run_mode, api_keys)
+    except QuotaExhaustedError as exc:
+        print(f"Paused safely due to Gemini quota limit: {exc}")
