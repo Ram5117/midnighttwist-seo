@@ -146,7 +146,7 @@ def generate_seo(skill_rules: str, raw_notes: str, api_keys: list[str]) -> Video
     prompt = (
         "Follow the SEO and social media skill rules below to generate optimized "
         "YouTube Shorts and Instagram Reels metadata for the thriller storytelling "
-        "channel MidnightTwist. Build curiosity without spoiling plot twists.\n\n"
+        "channel After Hour Tales (@AfterHourTales). Build curiosity without spoiling plot twists.\n\n"
         f"=== EXTERNAL GITHUB SKILLS ===\n{skill_rules}\n\n"
         f"=== CURRENT VIDEO DETAILS ===\n{raw_notes}"
     )
@@ -323,3 +323,4 @@ if __name__ == "__main__":
         sync_instagram(skill_rules, processed, run_mode, api_keys)
     except QuotaExhaustedError as exc:
         print(f"Paused safely due to Gemini quota limit: {exc}")
+    
