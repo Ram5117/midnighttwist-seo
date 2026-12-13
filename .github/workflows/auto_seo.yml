@@ -14,6 +14,11 @@ on:
           - new_only
           - resume_all
           - all_videos
+      video_ids:
+        description: 'Optional: Video ID(s) or YouTube link(s) to force-regenerate (comma-separated)'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: write
@@ -34,6 +39,7 @@ jobs:
       - name: Run SEO Skill Updater
         env:
           RUN_MODE: ${{ github.event.inputs.mode || 'new_only' }}
+          TARGET_VIDEO_IDS: ${{ github.event.inputs.video_ids || '' }}
           SKILL_REPOS: 'social-media-skills/skills,kostja94/marketing-skills'
           SKILL_FILTER: ''
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -47,7 +53,6 @@ jobs:
         run: python seo_updater.py
 
       - name: Save updated state to repo
-        if: ${{ ! cancelled() }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
