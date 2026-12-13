@@ -2,7 +2,7 @@ name: MidnightTwist SEO Manager
 
 on:
   schedule:
-    - cron: '*/30 * * * *'
+    - cron: '0 */3 * * *' # Auto-checks new uploads every 3 hours to save daily quota
   workflow_dispatch:
     inputs:
       mode:
@@ -12,6 +12,7 @@ on:
         type: choice
         options:
           - new_only
+          - resume_all
           - all_videos
 
 permissions:
@@ -37,6 +38,7 @@ jobs:
           SKILL_FILTER: ''
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
@@ -50,4 +52,3 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add processed.json ig_seo_captions.md 2>/dev/null || true
           git diff --quiet && git diff --staged --quiet || (git commit -m "Update video SEO state" && git push)
-          
