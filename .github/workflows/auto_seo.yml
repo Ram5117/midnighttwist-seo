@@ -1,8 +1,8 @@
-name: MidnightTwist SEO Manager
+name: After Hour Tales SEO Manager
 
 on:
   schedule:
-    - cron: '0 */3 * * *' # Auto-checks new uploads every 3 hours to save daily quota
+    - cron: '0 */3 * * *'
   workflow_dispatch:
     inputs:
       mode:
