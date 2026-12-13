@@ -44,6 +44,17 @@ class VideoSEO(BaseModel):
     ig_caption: str
 
 
+def enforce_opening_phrase(text: str, prefix: str = "In this town") -> str:
+    cleaned = text.strip()
+    if not cleaned:
+        return f"{prefix}..."
+    if cleaned.lower().startswith(prefix.lower()):
+        return prefix + cleaned[len(prefix):]
+    if cleaned[0].isupper() and not cleaned.startswith(("I ", "I'")):
+        cleaned = cleaned[0].lower() + cleaned[1:]
+    return f"{prefix}, {cleaned}"
+
+
 def get_api_keys() -> list[str]:
     multi = os.environ.get("GEMINI_API_KEYS", "")
     single = os.environ.get("GEMINI_API_KEY", "")
@@ -182,7 +193,10 @@ def generate_seo(
         "the actual plot, characters, dialogue, and visuals in the video.\n"
         "3. IGNORE generic default upload dates (like 'December 13, 2026') or camera "
         "filenames in the existing title—never invent a story based on an upload date.\n"
-        "4. Build curiosity and suspense without spoiling the final twist.\n\n"
+        "4. Build curiosity and suspense without spoiling the final twist.\n"
+        "5. EVERY YouTube description and Instagram caption MUST start with the exact "
+        "phrase 'In this town' (for example: 'In this town, ...') and flow naturally "
+        "into the story.\n\n"
         f"=== EXTERNAL GITHUB SKILLS ===\n{skill_rules}\n\n"
         f"=== VIDEO METADATA & SPOKEN TRANSCRIPT ===\n{raw_notes}"
     )
@@ -209,7 +223,10 @@ def generate_seo(
                             "response_schema": VideoSEO,
                         },
                     )
-                    return VideoSEO.model_validate_json(response.text)
+                    seo = VideoSEO.model_validate_json(response.text)
+                    seo.yt_description = enforce_opening_phrase(seo.yt_description)
+                    seo.ig_caption = enforce_opening_phrase(seo.ig_caption)
+                    return seo
                 except Exception as exc:
                     last_error = exc
                     err_str = str(exc).lower()
