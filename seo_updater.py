@@ -44,6 +44,19 @@ class VideoSEO(BaseModel):
     ig_caption: str
 
 
+def extract_video_id(raw: str) -> str:
+    item = raw.strip()
+    if not item:
+        return ""
+    if "youtu.be/" in item:
+        item = item.split("youtu.be/", 1)[1]
+    elif "/shorts/" in item:
+        item = item.split("/shorts/", 1)[1]
+    elif "v=" in item:
+        item = item.split("v=", 1)[1]
+    return item.split("?")[0].split("&")[0].split("/")[0].strip()
+
+
 def enforce_opening_phrase(text: str, prefix: str = "In this town") -> str:
     cleaned = text.strip()
     if not cleaned:
@@ -283,14 +296,26 @@ def sync_youtube(skill_rules, processed, mode, api_keys):
     )
     youtube = build("youtube", "v3", credentials=creds)
 
-    if mode == "all_videos":
-        processed["yt"] = []
+    target_raw = os.environ.get("TARGET_VIDEO_IDS", "")
+    target_ids = [
+        vid for vid in (extract_video_id(x) for x in target_raw.split(",")) if vid
+    ]
+
+    if target_ids:
+        processed["yt"] = [v for v in processed["yt"] if v not in target_ids]
         save_processed(processed)
+        video_ids = list(reversed(target_ids))
+        batch_cap = len(target_ids)
+        print(f"Force-regenerating {len(target_ids)} specific video(s): {', '.join(target_ids)}")
+    else:
+        if mode == "all_videos":
+            processed["yt"] = []
+            save_processed(processed)
 
-    fetch_limit = 150 if mode in ("all_videos", "resume_all") else 10
-    batch_cap = 20 if mode in ("all_videos", "resume_all") else 5
+        fetch_limit = 150 if mode in ("all_videos", "resume_all") else 10
+        batch_cap = 20 if mode in ("all_videos", "resume_all") else 5
+        video_ids = get_channel_video_ids(youtube, max_videos=fetch_limit)
 
-    video_ids = get_channel_video_ids(youtube, max_videos=fetch_limit)
     updated_count = 0
 
     for video_id in reversed(video_ids):
@@ -302,6 +327,7 @@ def sync_youtube(skill_rules, processed, mode, api_keys):
 
         vid_res = youtube.videos().list(part="snippet", id=video_id).execute()
         if not vid_res.get("items"):
+            print(f"Video ID not found on YouTube: {video_id}")
             continue
 
         snippet = vid_res["items"][0]["snippet"]
