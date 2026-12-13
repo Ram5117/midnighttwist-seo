@@ -4,6 +4,7 @@ import time
 import base64
 import requests
 from google import genai
+from google.genai import types
 from pydantic import BaseModel
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
@@ -23,6 +24,13 @@ MODELS_TO_TRY = [
     "gemini-3.1-flash-lite",
     "gemini-2.5-flash-lite",
 ]
+
+FALLBACK_ERROR_KEYWORDS = (
+    "429", "404", "500", "502", "503", "504",
+    "resource_exhausted", "quota", "not found",
+    "unavailable", "overloaded", "high demand",
+    "service unavailable", "internal"
+)
 
 
 class QuotaExhaustedError(Exception):
@@ -122,6 +130,22 @@ def load_all_external_skills() -> str:
     return "\n\n".join(all_chunks)[:12000]
 
 
+def fetch_video_transcript(video_id: str) -> str:
+    try:
+        from youtube_transcript_api import YouTubeTranscriptApi
+        if hasattr(YouTubeTranscriptApi, "get_transcript"):
+            entries = YouTubeTranscriptApi.get_transcript(
+                video_id, languages=["en", "en-US", "en-GB", "hi"]
+            )
+            return " ".join(item.get("text", "") for item in entries).strip()
+        ytt = YouTubeTranscriptApi()
+        fetched = ytt.fetch(video_id, languages=["en", "en-US", "en-GB", "hi"])
+        return " ".join(getattr(snippet, "text", "") for snippet in fetched).strip()
+    except Exception as exc:
+        print(f"Transcript unavailable for {video_id}: {exc}")
+        return ""
+
+
 def load_processed():
     if os.path.exists("processed.json"):
         with open("processed.json", "r", encoding="utf-8") as f:
@@ -142,43 +166,67 @@ def append_ig_caption(entry: str):
         f.write(entry + "\n")
 
 
-def generate_seo(skill_rules: str, raw_notes: str, api_keys: list[str]) -> VideoSEO:
+def generate_seo(
+    skill_rules: str,
+    raw_notes: str,
+    api_keys: list[str],
+    video_id: str | None = None,
+) -> VideoSEO:
     prompt = (
         "Follow the SEO and social media skill rules below to generate optimized "
         "YouTube Shorts and Instagram Reels metadata for the thriller storytelling "
-        "channel After Hour Tales (@AfterHourTales). Build curiosity without spoiling plot twists.\n\n"
+        "channel After Hour Tales (@AfterHourTales).\n\n"
+        "CRITICAL CONTENT RULES:\n"
+        "1. Watch the attached video (if provided) and read the spoken transcript carefully.\n"
+        "2. Base the YouTube title, description, tags, and Instagram caption STRICTLY on "
+        "the actual plot, characters, dialogue, and visuals in the video.\n"
+        "3. IGNORE generic default upload dates (like 'December 13, 2026') or camera "
+        "filenames in the existing title—never invent a story based on an upload date.\n"
+        "4. Build curiosity and suspense without spoiling the final twist.\n\n"
         f"=== EXTERNAL GITHUB SKILLS ===\n{skill_rules}\n\n"
-        f"=== CURRENT VIDEO DETAILS ===\n{raw_notes}"
+        f"=== VIDEO METADATA & SPOKEN TRANSCRIPT ===\n{raw_notes}"
     )
 
     last_error = None
     for key_idx, api_key in enumerate(api_keys, start=1):
         client = genai.Client(api_key=api_key)
         for model_name in MODELS_TO_TRY:
-            try:
-                response = client.models.generate_content(
-                    model=model_name,
-                    contents=prompt,
-                    config={
-                        "response_mime_type": "application/json",
-                        "response_schema": VideoSEO,
-                    },
+            payloads = []
+            if video_id:
+                yt_url = f"https://www.youtube.com/watch?v={video_id}"
+                payloads.append(
+                    [types.Part.from_uri(file_uri=yt_url, mime_type="video/mp4"), prompt]
                 )
-                return VideoSEO.model_validate_json(response.text)
-            except Exception as exc:
-                last_error = exc
-                err_str = str(exc).lower()
-                if (
-                    "429" in err_str
-                    or "404" in err_str
-                    or "resource_exhausted" in err_str
-                    or "quota" in err_str
-                    or "not found" in err_str
-                ):
-                    print(f"Skipping Key #{key_idx} ({model_name}): {exc}")
-                    time.sleep(3)
-                    continue
-                raise
+            payloads.append(prompt)
+
+            for content_payload in payloads:
+                try:
+                    response = client.models.generate_content(
+                        model=model_name,
+                        contents=content_payload,
+                        config={
+                            "response_mime_type": "application/json",
+                            "response_schema": VideoSEO,
+                        },
+                    )
+                    return VideoSEO.model_validate_json(response.text)
+                except Exception as exc:
+                    last_error = exc
+                    err_str = str(exc).lower()
+                    if isinstance(content_payload, list) and (
+                        "400" in err_str
+                        or "invalid_argument" in err_str
+                        or "permission" in err_str
+                        or "unsupported" in err_str
+                    ):
+                        print(f"Video URL unsupported on {model_name}, retrying with transcript...")
+                        continue
+
+                    if any(code in err_str for code in FALLBACK_ERROR_KEYWORDS):
+                        print(f"Skipping Key #{key_idx} ({model_name}): {exc}")
+                        time.sleep(4)
+                        break
+                    raise
 
     raise QuotaExhaustedError(f"All Gemini keys and fallback models hit limits: {last_error}")
 
@@ -240,12 +288,14 @@ def sync_youtube(skill_rules, processed, mode, api_keys):
             continue
 
         snippet = vid_res["items"][0]["snippet"]
+        transcript = fetch_video_transcript(video_id)
         raw_notes = (
-            f"Title: {snippet.get('title', '')}\n"
-            f"Description: {snippet.get('description', '')}"
+            f"Existing Title: {snippet.get('title', '')}\n"
+            f"Existing Description: {snippet.get('description', '')}\n"
+            f"Spoken Video Transcript: {transcript or 'Not available; rely on the attached video.'}"
         )
 
-        seo = generate_seo(skill_rules, raw_notes, api_keys)
+        seo = generate_seo(skill_rules, raw_notes, api_keys, video_id=video_id)
 
         snippet["title"] = seo.yt_title[:100]
         snippet["description"] = seo.yt_description
@@ -323,4 +373,3 @@ if __name__ == "__main__":
         sync_instagram(skill_rules, processed, run_mode, api_keys)
     except QuotaExhaustedError as exc:
         print(f"Paused safely due to Gemini quota limit: {exc}")
-    
