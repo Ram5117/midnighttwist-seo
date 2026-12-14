@@ -18,12 +18,10 @@ RELEVANT_KEYWORDS = (
 )
 
 MODELS_TO_TRY = [
-    "gemini-3.8-flash",
-    "gemini-4-hydrogen",
-    "gemini-3.6-flash",
-    "gemini-3.5-flash-lite",
-    "gemini-3.1-flash-lite",
+    "gemini-2.5-flash",
     "gemini-2.5-flash-lite",
+    "gemini-2.0-flash",
+    "gemini-2.0-flash-lite",
 ]
 
 FALLBACK_ERRORS = (
@@ -43,6 +41,7 @@ class VideoSEO(BaseModel):
     yt_description: str
     yt_tags: list[str]
     ig_caption: str
+    search_keywords: list[str]
     hashtags: list[str]
 
 
@@ -69,7 +68,7 @@ def normalize_episode_wording(text: str) -> str:
 
 def clean_yt_title(title: str, ep_num: str | None) -> str:
     cleaned = re.sub(r"\s*#\w+", "", title).strip()
-    pattern = re.compile(r"\(?\b(?:part\vert{}pt\vert{}ep\vert{}episode)\s*[-_#:.]?\s*(\d+)\b\)?", re.IGNORECASE)
+    pattern = re.compile(r"\(?\b(?:part|pt|ep|episode)\s*[-_#:.]?\s*(\d+)\b\)?", re.IGNORECASE)
     if ep_num:
         target = f"(Episode {ep_num})"
         cleaned = pattern.sub(target, cleaned, count=1) if pattern.search(cleaned) else f"{cleaned.rstrip()} {target}"
@@ -92,7 +91,24 @@ def format_hashtags(raw_tags: list[str], is_yt: bool = True) -> str:
     return " ".join(tags[:8])
 
 
-def finalize_body_text(text: str, raw_tags: list[str], is_yt: bool = True, prefix: str = "In this town") -> str:
+def format_search_keywords(raw_keywords: list[str]) -> str:
+    seen = set()
+    cleaned_list = []
+    for kw in raw_keywords:
+        clean = re.sub(r"\s+", " ", kw.lstrip("#").strip(" ,.")).lower()
+        if clean and clean not in seen:
+            seen.add(clean)
+            cleaned_list.append(clean)
+    return ", ".join(cleaned_list[:12])
+
+
+def finalize_body_text(
+    text: str,
+    raw_tags: list[str],
+    raw_keywords: list[str] | None = None,
+    is_yt: bool = True,
+    prefix: str = "In this town",
+) -> str:
     cleaned = normalize_episode_wording(text.strip())
     cleaned = re.sub(r"(?:\n+\s*#\w+(?:\s+#\w+)*\s*)$", "", cleaned).strip()
     if not cleaned:
@@ -103,7 +119,13 @@ def finalize_body_text(text: str, raw_tags: list[str], is_yt: bool = True, prefi
         if cleaned[0].isupper() and not cleaned.startswith(("I ", "I'")):
             cleaned = cleaned[0].lower() + cleaned[1:]
         cleaned = f"{prefix}, {cleaned}"
-    return f"{cleaned}\n\n{format_hashtags(raw_tags, is_yt=is_yt)}"
+
+    parts = [cleaned]
+    kw_block = format_search_keywords(raw_keywords or [])
+    if kw_block:
+        parts.append(kw_block)
+    parts.append(format_hashtags(raw_tags, is_yt=is_yt))
+    return "\n\n".join(parts)
 
 
 def get_api_keys() -> list[str]:
@@ -228,7 +250,10 @@ def generate_seo(skill_rules: str, raw_notes: str, api_keys: list[str], video_id
         "5. EVERY YouTube description and Instagram caption MUST start with 'In this town' (e.g. 'In this town, ...').\n"
         f"{ep_rule}\n"
         "7. TITLE HASHTAG RULE: NEVER put '#shorts', '#short', or ANY '#' hashtag inside yt_title.\n"
-        "8. HASHTAGS RULE: Provide 5-7 relevant story/thriller hashtags in 'hashtags'.\n\n"
+        "8. HASHTAGS RULE: Provide 5-7 relevant story/thriller hashtags in 'hashtags'.\n"
+        "9. SEARCH KEYWORDS RULE: Provide 8-12 lowercase, non-hashtag search phrases in 'search_keywords' "
+        "matching the video's exact plot, visuals, mood, and format (e.g., 'animated horror story, scary thriller short, "
+        "midnight mystery, plot twist story, creepy town mystery, suspense reel, horror animation, scary story').\n\n"
         f"=== EXTERNAL GITHUB SKILLS ===\n{skill_rules}\n\n"
         f"=== VIDEO METADATA & TRANSCRIPT ===\n{raw_notes}"
     )
@@ -261,8 +286,12 @@ def generate_seo(skill_rules: str, raw_notes: str, api_keys: list[str], video_id
                         )
                         seo = VideoSEO.model_validate_json(res.text)
                         seo.yt_title = clean_yt_title(seo.yt_title, ep_num)
-                        seo.yt_description = finalize_body_text(seo.yt_description, seo.hashtags, is_yt=True)
-                        seo.ig_caption = finalize_body_text(seo.ig_caption, seo.hashtags, is_yt=False)
+                        seo.yt_description = finalize_body_text(
+                            seo.yt_description, seo.hashtags, raw_keywords=seo.search_keywords, is_yt=True
+                        )
+                        seo.ig_caption = finalize_body_text(
+                            seo.ig_caption, seo.hashtags, raw_keywords=seo.search_keywords, is_yt=False
+                        )
                         return seo
                     except Exception as exc:
                         last_error = exc
@@ -463,57 +492,71 @@ def sync_youtube(skill_rules, processed, mode, api_keys):
         items = youtube.videos().list(part="snippet", id=vid).execute().get("items", [])
         if not items:
             continue
+
         snippet = items[0]["snippet"]
-        existing_title = snippet.get("title", "")
-        ep_num = detect_episode_number(existing_title, snippet.get("description", ""))
-        notes = f"Existing Title: {existing_title}\nExisting Description: {snippet.get('description', '')}\nTranscript: {fetch_video_transcript(vid) or 'Unavailable'}"
-        seo = generate_seo(skill_rules, notes, api_keys, video_id=vid, ep_num=ep_num)
-        snippet.update({"title": seo.yt_title[:100], "description": seo.yt_description, "tags": seo.yt_tags})
-        youtube.videos().update(part="snippet", body={"id": vid, "snippet": snippet}).execute()
+        old_title = snippet.get("title", "")
+        old_desc = snippet.get("description", "")
+        category_id = snippet.get("categoryId", "24")
+        ep_num = detect_episode_number(old_title, old_desc)
+        transcript = fetch_video_transcript(vid)
+
+        raw_notes = (
+            f"Current Title: {old_title}\n"
+            f"Current Description: {old_desc}\n"
+            f"Spoken Transcript: {transcript or 'Unavailable'}"
+        )
+
+        seo = generate_seo(
+            skill_rules,
+            raw_notes,
+            api_keys,
+            video_id=vid,
+            ep_num=ep_num,
+        )
+
+        youtube.videos().update(
+            part="snippet",
+            body={
+                "id": vid,
+                "snippet": {
+                    "title": seo.yt_title[:100],
+                    "description": seo.yt_description,
+                    "tags": seo.yt_tags,
+                    "categoryId": category_id,
+                },
+            },
+        ).execute()
+
         processed["yt"].append(vid)
         save_processed(processed)
-        append_ig_caption(f"### {seo.yt_title} (`{vid}`)\n```text\n{seo.ig_caption}\n```")
+        append_ig_caption(
+            f"### {seo.yt_title}\n"
+            f"- **YouTube Short:** https://youtube.com/shorts/{vid}\n"
+            f"- **Instagram Reel:** Ready to paste\n"
+            f"```text\n{seo.ig_caption}\n```"
+        )
+        print(f"Updated YouTube Short [https://youtube.com/shorts/{vid}]: {seo.yt_title}")
         count += 1
-        print(f"[{count}] Updated YouTube SEO [{vid}]: {seo.yt_title}")
-        time.sleep(12)
+        time.sleep(2)
 
 
-def sync_instagram(skill_rules, processed, mode, api_keys):
-    ig_id, ig_token = os.environ.get("IG_ACCOUNT_ID", "").strip(), os.environ.get("IG_ACCESS_TOKEN", "").strip()
-    if not ig_id or not ig_token:
-        return
-    if mode == "all_videos":
-        processed["ig"] = []
-        save_processed(processed)
-    limit = 50 if mode in ("all_videos", "resume_all") else 10
-    batch_cap = 15 if mode in ("all_videos", "resume_all") else 5
-    res = requests.get(f"{get_ig_base_url(ig_token)}/{ig_id}/media", params={"fields": "id,caption,permalink", "limit": limit, "access_token": ig_token}, timeout=15).json()
-    if "error" in res:
-        print(f"Instagram API warning: {res['error']}")
-        return
-    count = 0
-    for post in reversed(res.get("data", [])):
-        mid = post["id"]
-        if mid in processed["ig"] or count >= batch_cap:
-            continue
-        existing_cap = post.get("caption", "")
-        seo = generate_seo(skill_rules, f"Instagram Reel existing caption: {existing_cap}", api_keys, ep_num=detect_episode_number(existing_cap))
-        processed["ig"].append(mid)
-        save_processed(processed)
-        append_ig_caption(f"### Reel ({post.get('permalink', mid)})\n```text\n{seo.ig_caption}\n```")
-        count += 1
-        print(f"[{count}] Generated Instagram SEO [{mid}]")
-        time.sleep(12)
-
-
-if __name__ == "__main__":
-    run_mode = os.environ.get("RUN_MODE", "new_only")
+def main():
     api_keys = get_api_keys()
     skill_rules = load_all_external_skills()
     processed = load_processed()
+
+    mode = os.environ.get("RUN_MODE", "new_only").strip()
+    release_tag = os.environ.get("RELEASE_TAG", "").strip()
+    target_ids = os.environ.get("TARGET_VIDEO_IDS", "").strip()
+
     try:
-        if not process_release_event(skill_rules, processed, api_keys) and not os.environ.get("RELEASE_TAG", "").strip():
-            sync_youtube(skill_rules, processed, run_mode, api_keys)
-            sync_instagram(skill_rules, processed, run_mode, api_keys)
+        handled_release = process_release_event(skill_rules, processed, api_keys)
+        if not release_tag or target_ids:
+            if not handled_release or target_ids or mode in ("all_videos", "resume_all"):
+                sync_youtube(skill_rules, processed, mode, api_keys)
     except QuotaExhaustedError as exc:
-        print(f"Paused safely due to Gemini quota limit: {exc}")
+        print(f"Stopped early due to API quota limit (progress saved): {exc}")
+
+
+if __name__ == "__main__":
+    main()
