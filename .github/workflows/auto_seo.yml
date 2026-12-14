@@ -1,12 +1,14 @@
 name: After Hour Tales SEO Manager
 
 on:
+  release:
+    types: [published]
   schedule:
     - cron: '*/15 * * * *'
   workflow_dispatch:
     inputs:
       mode:
-        description: 'Choose SEO update scope'
+        description: 'Choose SEO update scope (for existing videos)'
         required: true
         default: 'new_only'
         type: choice
@@ -15,7 +17,12 @@ on:
           - resume_all
           - all_videos
       video_ids:
-        description: 'Optional: Video ID(s) or YouTube link(s) to force-regenerate (comma-separated)'
+        description: 'Optional: YouTube Video ID(s) or link(s) to force-regenerate'
+        required: false
+        default: ''
+        type: string
+      release_tag:
+        description: 'Optional: Specific GitHub Release tag to publish to YT & IG'
         required: false
         default: ''
         type: string
@@ -39,6 +46,7 @@ jobs:
       - name: Run SEO Skill Updater
         env:
           RUN_MODE: ${{ github.event.inputs.mode || 'new_only' }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || github.event.inputs.release_tag || '' }}
           TARGET_VIDEO_IDS: ${{ github.event.inputs.video_ids || '' }}
           SKILL_REPOS: 'social-media-skills/skills,kostja94/marketing-skills'
           SKILL_FILTER: ''
