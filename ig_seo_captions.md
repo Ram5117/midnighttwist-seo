@@ -146,3 +146,14 @@ In this town, a single loud moment can cost you everything. The silence of the c
 ```text
 In this town, breaking the silence comes with a deadly price. When a loud disturbance tears through the midnight hours, looking out the window is the worst mistake you can make. Follow @AfterHourTales for spine-chilling suspense tales. #AfterHourTales #ThrillerStories #ShortStory #Suspense #DarkTales #MysteryCommunity #LateNightTales
 ```
+### Every Red Door Opened at Once... #shorts
+- **YouTube Short:** https://youtube.com/shorts/CWFm7h5cUpk
+- **Instagram Reel:** https://www.instagram.com/reel/Dg7QLr9uwMM/
+```text
+In this town, opening a red door meant instant erasure. But when every red door swings open at once, Toby realizes the town was never what it seemed—and Warden Reed will do anything to make sure no one escapes.
+
+Follow @AfterHourTales for more thrilling stories.
+.
+.
+#roblox #robloxstories #robloxanimation #storytime #thriller #afterhourtales #mystery
+```
