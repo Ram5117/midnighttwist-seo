@@ -157,3 +157,15 @@ Follow @AfterHourTales for more thrilling stories.
 .
 #roblox #robloxstories #robloxanimation #storytime #thriller #afterhourtales #mystery
 ```
+### The Blackout Trapped Them in a Broken World (Episode 1)
+- **YouTube Short:** https://youtube.com/shorts/kORoD2I9gf0
+- **Instagram Reel:** https://www.instagram.com/reel/Dg8JvKDBDp-/
+```text
+In this town, the moment the crimson signal flashes across the screens, the entire grid shuts down. Streets loop into dead ends, survivor interfaces fail, and a dark entity known as The Observer watches from the fog. As Alex and the others breach Project Zero's underground vault, the terrifying truth about this simulation begins to unfold.
+
+Episode 2 coming soon. Follow @AfterHourTales for more thriller stories.
+
+animated thriller story, trapped in a simulation mystery, creepy town mystery, glitch in reality horror, the observer mystery, horror animation short, scary thriller short, looping city mystery, blackout city mystery, suspense short story
+
+#thrillerstory #afterhourtales #scarystories #mystery #animationhorror #creepystories #Thriller #HorrorStories
+```
