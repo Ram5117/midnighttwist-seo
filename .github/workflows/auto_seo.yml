@@ -1,76 +1,86 @@
-name: After Hour Tales SEO Manager
+# Save as: .github/workflows/seo-workflow.yml
+#
+# Optional repository variables (Settings -> Secrets and variables -> Actions -> Variables):
+#   BRAND_HANDLE   your real Instagram handle, no spaces (e.g. afterhourtales). Blank = generic CTA.
+#   GEMINI_MODEL   override the default model without editing code.
+# Required secret:
+#   GEMINI_API_KEY
+#
+# PRIVACY: run summaries and artifacts are readable by anyone who can read the repo.
+# Keep this repository PRIVATE if your scripts are unreleased.
+
+name: After Hour Tales - SEO Generator
 
 on:
-  release:
-    types: [published]
-  schedule:
-    - cron: '*/15 * * * *'
   workflow_dispatch:
     inputs:
-      mode:
-        description: 'Choose SEO update scope (for existing videos)'
+      story_topic:
+        description: 'Story topic, working title, or core twist'
         required: true
-        default: 'new_only'
+        type: string
+      story_script:
+        description: 'Short script or scene summary (blank = use story_script.txt from the repo)'
+        required: false
+        default: ''
+        type: string
+      platform:
+        description: 'Target platform'
+        required: false
+        default: 'both'
         type: choice
         options:
-          - new_only
-          - resume_all
-          - all_videos
-      video_ids:
-        description: 'Optional: YouTube Video ID(s) or link(s) to force-regenerate'
-        required: false
-        default: ''
-        type: string
-      release_tag:
-        description: 'Optional: Specific GitHub Release tag to publish to YT & IG'
-        required: false
-        default: ''
-        type: string
+          - both
+          - youtube
+          - instagram
 
 permissions:
-  contents: write
-
-concurrency:
-  group: after-hour-tales-publisher
-  cancel-in-progress: false
+  contents: read
 
 jobs:
-  manage-seo:
+  generate-seo:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
-      - name: Install dependencies
-        run: pip install google-genai pydantic google-api-python-client google-auth requests youtube-transcript-api
-
-      - name: Run SEO Skill Updater
-        env:
-          RUN_MODE: ${{ github.event.inputs.mode || 'new_only' }}
-          RELEASE_TAG: ${{ github.event.release.tag_name || github.event.inputs.release_tag || '' }}
-          TARGET_VIDEO_IDS: ${{ github.event.inputs.video_ids || '' }}
-          SKILL_REPOS: 'social-media-skills/skills,kostja94/marketing-skills'
-          SKILL_FILTER: ''
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
-          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
-          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
-          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
-          IG_ACCOUNT_ID: ${{ secrets.IG_ACCOUNT_ID }}
-          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
-        run: python seo_updater.py
-
-      - name: Save updated state to repo
+      - name: Install Python dependencies
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add processed.json ig_seo_captions.md 2>/dev/null || true
-          if ! git diff --quiet || ! git diff --staged --quiet; then
-            git commit -m "Update video SEO state"
-            git pull --rebase origin main || true
-            git push
-          fi
+          python -m pip install --upgrade pip
+          pip install google-genai
+
+      - name: Clone external agent skill repositories
+        run: |
+          mkdir -p external_skills
+          clone_skill() {
+            if git clone --depth 1 "https://github.com/$1.git" "external_skills/$2"; then
+              echo "Cloned $1"
+            else
+              echo "::warning::Could not clone $1 - continuing without it"
+            fi
+          }
+          clone_skill kostja94/marketing-skills marketing-skills
+          clone_skill social-media-skills/skills social-media-skills
+
+      - name: Run SEO generator script
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+          BRAND_HANDLE: ${{ vars.BRAND_HANDLE }}
+          STORY_TOPIC: ${{ inputs.story_topic }}
+          STORY_SCRIPT: ${{ inputs.story_script }}
+          TARGET_PLATFORM: ${{ inputs.platform }}
+        run: python seo_runner.py
+
+      - name: Upload SEO output artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: after-hour-tales-seo
+          path: output/seo_bundle.md
+          retention-days: 14
+          if-no-files-found: error
