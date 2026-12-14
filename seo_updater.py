@@ -18,10 +18,12 @@ RELEVANT_KEYWORDS = (
 )
 
 MODELS_TO_TRY = [
-    "gemini-2.5-flash",
+    "gemini-3.8-flash",
+    "gemini-4-hydrogen",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
     "gemini-2.5-flash-lite",
-    "gemini-2.0-flash",
-    "gemini-2.0-flash-lite",
 ]
 
 FALLBACK_ERRORS = (
@@ -130,9 +132,10 @@ def finalize_body_text(
 
 def get_api_keys() -> list[str]:
     raw = f"{os.environ.get('GEMINI_API_KEYS', '')},{os.environ.get('GEMINI_API_KEY', '')}"
-    keys = list(dict.fromkeys(k.strip() for k in raw.split(",") if k.strip()))
+    keys = list(dict.fromkeys(k.strip() for k in re.split(r"[\s,]+", raw) if k.strip()))
     if not keys:
         raise RuntimeError("No Gemini API key found in GEMINI_API_KEYS or GEMINI_API_KEY.")
+    print(f"Loaded {len(keys)} unique Gemini API key(s).")
     return keys
 
 
@@ -296,12 +299,12 @@ def generate_seo(skill_rules: str, raw_notes: str, api_keys: list[str], video_id
                     except Exception as exc:
                         last_error = exc
                         err = str(exc).lower()
-                        if isinstance(content, list) and any(k in err for k in ("400", "invalid_argument", "permission", "unsupported")):
-                            print(f"Video input unsupported on {model}, retrying with text notes...")
+                        if isinstance(content, list):
+                            print(f"Video input failed on Key #{idx} ({model}): {exc} -> trying text fallback...")
                             continue
                         if any(k in err for k in FALLBACK_ERRORS):
                             print(f"Skipping Key #{idx} ({model}): {exc}")
-                            time.sleep(4)
+                            time.sleep(2)
                             break
                         raise
         finally:
@@ -311,7 +314,7 @@ def generate_seo(skill_rules: str, raw_notes: str, api_keys: list[str], video_id
                 except Exception:
                     pass
 
-    raise QuotaExhaustedError(f"All Gemini keys and fallback models hit limits: {last_error}")
+    raise QuotaExhaustedError(f"All Gemini keys and fallback models failed: {last_error}")
 
 
 def get_youtube_client():
@@ -393,13 +396,18 @@ def process_release_event(skill_rules, processed, api_keys) -> bool:
     release_tag = os.environ.get("RELEASE_TAG", "").strip()
     headers = github_headers()
 
+    print(f"Checking GitHub Releases in {repo_slug} (RELEASE_TAG='{release_tag or 'ALL'}')...")
     if release_tag:
         res = requests.get(f"https://api.github.com/repos/{repo_slug}/releases/tags/{requests.utils.quote(release_tag, safe='')}", headers=headers, timeout=20)
+        if res.status_code == 404:
+            print(f"No release found with tag '{release_tag}'.")
+            return False
         res.raise_for_status()
         releases = [res.json()]
     else:
         res = requests.get(f"https://api.github.com/repos/{repo_slug}/releases", params={"per_page": 5}, headers=headers, timeout=20)
         releases = res.json() if res.status_code == 200 else []
+        print(f"Fetched {len(releases)} release(s) from GitHub API.")
 
     youtube = get_youtube_client()
     ig_id = os.environ.get("IG_ACCOUNT_ID", "").strip()
@@ -409,14 +417,19 @@ def process_release_event(skill_rules, processed, api_keys) -> bool:
     for rel in reversed(releases):
         rel_id = str(rel.get("id", ""))
         tag_name = rel.get("tag_name", "")
-        if not rel_id or rel_id in processed["releases"]:
+        rel_name = rel.get("name", "")
+        if not rel_id:
+            continue
+        if rel_id in processed["releases"]:
+            print(f"Skipping release '{rel_name}' (tag: '{tag_name}', id: {rel_id}) - already in processed.json.")
             continue
 
         assets = [a for a in rel.get("assets", []) if a.get("name", "").lower().endswith((".mp4", ".mov"))]
         if not assets:
+            print(f"Skipping release '{rel_name}' (tag: '{tag_name}') - no .mp4 or .mov assets attached.")
             continue
 
-        rel_notes = f"{rel.get('name', '')} {rel.get('body', '')}".strip()
+        rel_notes = f"{rel_name} {rel.get('body', '')}".strip()
         for asset in assets:
             name = asset["name"]
             url = asset["browser_download_url"]
@@ -549,8 +562,8 @@ def main():
     release_tag = os.environ.get("RELEASE_TAG", "").strip()
     target_ids = os.environ.get("TARGET_VIDEO_IDS", "").strip()
 
+    handled_release = process_release_event(skill_rules, processed, api_keys)
     try:
-        handled_release = process_release_event(skill_rules, processed, api_keys)
         if not release_tag or target_ids:
             if not handled_release or target_ids or mode in ("all_videos", "resume_all"):
                 sync_youtube(skill_rules, processed, mode, api_keys)
