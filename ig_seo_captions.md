@@ -126,3 +126,23 @@ Prison gates open, and Lucia goes straight back to Jason—but what comes next? 
 ```text
 He booted up the JoyStation console inside GTA 6—and walked straight into a zombie survival nightmare. Watch Techno Gamerz fight to stay alive in this intense arcade game within the game. Would you survive the horde? Follow @AfterHourTales for more intense clips. #gta6 #technogamerz #gta6game #zombiegame #joystation #afterhourtales
 ```
+### Reel (https://www.instagram.com/reel/DgLCGpOqTd3/)
+```text
+In this town, when a sound that loud echoes through the streets, you don't look out the window. You lock every door and pray it moves past. Have you ever heard a noise in the middle of the night that made your blood run cold? Tell us in the comments... if you dare. Follow @AfterHourTales for more thriller tales.
+```
+### Reel (https://www.instagram.com/reel/DgLCG_qg3FE/)
+```text
+In this town, betrayal whispers long before it strikes. The moment Lucia scrambles to hide her incoming phone call, Jason realizes their fragile alliance might already be compromised. Who was on the other end of the line? Follow @AfterHourTales for more edge-of-your-seat thriller stories. #GTA6 #AfterHourTales #ThrillerStory #CrimeDrama #Mystery
+```
+### Reel (https://www.instagram.com/reel/DgLCO8TvkcE/)
+```text
+In this town, every disguise tells a dangerous story. Techno Gamerz was testing brand-new haircuts for Jason in GTA 6 when he uncovered an uncanny WWE Roman Reigns hairstyle hidden in plain sight. Did Rockstar place this tribute intentionally? Drop your thoughts below and follow @AfterHourTales for more unexpected stories and reveals. #GTA6 #TechnoGamerz #RomanReigns #WWE #GamingSecrets #AfterHourTales
+```
+### Reel (https://www.instagram.com/reel/DgLCXJlA7L7/)
+```text
+In this town, a single loud moment can cost you everything. The silence of the city streets was broken in an instant, unleashing chaos nobody saw coming. Did you notice what happened right before the sound broke out? Tell us your theories in the comments and follow @AfterHourTales for spine-chilling stories every evening. #AfterHourTales #Thriller #MysteryTales #DarkStories #Suspense #ViralReels #Storytime
+```
+### Reel (https://www.instagram.com/reel/DgLDTECx61e/)
+```text
+In this town, breaking the silence comes with a deadly price. When a loud disturbance tears through the midnight hours, looking out the window is the worst mistake you can make. Follow @AfterHourTales for spine-chilling suspense tales. #AfterHourTales #ThrillerStories #ShortStory #Suspense #DarkTales #MysteryCommunity #LateNightTales
+```
