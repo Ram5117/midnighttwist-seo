@@ -1,4 +1,5 @@
 import os
+import re
 import json
 import time
 import base64
@@ -53,6 +54,24 @@ def extract_video_id(raw: str) -> str:
             item = item.split(sep, 1)[1]
             break
     return item.split("?")[0].split("&")[0].split("/")[0].strip()
+
+
+def detect_part_number(*texts: str) -> str | None:
+    combined = " ".join(t for t in texts if t)
+    match = re.search(r"\b(?:part|pt|ep|episode)\s*[-_#:.]?\s*(\d+)\b", combined, re.IGNORECASE)
+    return match.group(1) if match else None
+
+
+def enforce_part_number(title: str, part_num: str | None) -> str:
+    if not part_num:
+        return title[:100]
+    target = f"(Part {part_num})"
+    pattern = re.compile(r"\(?\b(?:part\vert{}pt\vert{}ep\vert{}episode)\s*[-_#:.]?\s*\d+\b\)?", re.IGNORECASE)
+    if pattern.search(title):
+        updated = pattern.sub(target, title, count=1)
+    else:
+        updated = f"{title.rstrip()} {target}"
+    return updated[:100]
 
 
 def enforce_opening_phrase(text: str, prefix: str = "In this town") -> str:
@@ -171,7 +190,12 @@ def upload_video_to_gemini(client, path: str):
     return uploaded
 
 
-def generate_seo(skill_rules: str, raw_notes: str, api_keys: list[str], video_id: str | None = None, local_video_path: str | None = None) -> VideoSEO:
+def generate_seo(skill_rules: str, raw_notes: str, api_keys: list[str], video_id: str | None = None, local_video_path: str | None = None, part_num: str | None = None) -> VideoSEO:
+    part_rule = (
+        f"6. MANDATORY PART NUMBER: This video is Part {part_num}. You MUST include '(Part {part_num})' in yt_title and mention Part {part_num} in ig_caption. NEVER use any other part number."
+        if part_num else
+        "6. PART NUMBER RULE: No part number was provided in the file metadata. Do NOT invent or guess a part number like '(Part 2)' or '(Part 3)' unless the video's spoken audio or on-screen text explicitly states that exact part number."
+    )
     prompt = (
         "Follow the SEO and social media skill rules below to generate optimized YouTube Shorts and "
         "Instagram Reels metadata for the thriller storytelling channel After Hour Tales (@AfterHourTales).\n\n"
@@ -180,7 +204,8 @@ def generate_seo(skill_rules: str, raw_notes: str, api_keys: list[str], video_id
         "2. Base title, description, tags, and caption STRICTLY on the actual plot, dialogue, and visuals.\n"
         "3. IGNORE generic upload dates or filenames—never invent a plot from a date.\n"
         "4. Build suspense without spoiling the final twist.\n"
-        "5. EVERY YouTube description and Instagram caption MUST start with 'In this town' (e.g. 'In this town, ...').\n\n"
+        "5. EVERY YouTube description and Instagram caption MUST start with 'In this town' (e.g. 'In this town, ...').\n"
+        f"{part_rule}\n\n"
         f"=== EXTERNAL GITHUB SKILLS ===\n{skill_rules}\n\n"
         f"=== VIDEO METADATA & TRANSCRIPT ===\n{raw_notes}"
     )
@@ -212,6 +237,7 @@ def generate_seo(skill_rules: str, raw_notes: str, api_keys: list[str], video_id
                             config={"response_mime_type": "application/json", "response_schema": VideoSEO},
                         )
                         seo = VideoSEO.model_validate_json(res.text)
+                        seo.yt_title = enforce_part_number(seo.yt_title, part_num)
                         seo.yt_description = enforce_opening_phrase(seo.yt_description)
                         seo.ig_caption = enforce_opening_phrase(seo.ig_caption)
                         if "#shorts" not in seo.yt_title.lower() and "#shorts" not in seo.yt_description.lower():
@@ -340,13 +366,14 @@ def process_release_event(skill_rules, processed, api_keys) -> bool:
         if not assets:
             continue
 
-        rel_notes = rel.get("body", "") or rel.get("name", "")
+        rel_notes = f"{rel.get('name', '')} {rel.get('body', '')}".strip()
         for asset in assets:
             name = asset["name"]
             url = asset["browser_download_url"]
             local_path = f"/tmp/{rel_id}_{name}"
+            part_num = detect_part_number(name, tag_name, rel_notes)
             try:
-                print(f"Downloading release asset '{name}' from tag '{tag_name}'...")
+                print(f"Downloading '{name}' from '{tag_name}' (Detected Part: {part_num or 'None'})...")
                 with requests.get(url, stream=True, timeout=180) as r:
                     r.raise_for_status()
                     with open(local_path, "wb") as f:
@@ -359,6 +386,7 @@ def process_release_event(skill_rules, processed, api_keys) -> bool:
                     f"Release Notes: {rel_notes}\nFilename: {name}\nWatch the attached video carefully for the plot.",
                     api_keys,
                     local_video_path=local_path,
+                    part_num=part_num,
                 )
                 yt_id = upload_youtube_short(youtube, local_path, seo)
                 processed["yt"].append(yt_id)
@@ -415,8 +443,10 @@ def sync_youtube(skill_rules, processed, mode, api_keys):
         if not items:
             continue
         snippet = items[0]["snippet"]
-        notes = f"Existing Title: {snippet.get('title', '')}\nExisting Description: {snippet.get('description', '')}\nTranscript: {fetch_video_transcript(vid) or 'Unavailable'}"
-        seo = generate_seo(skill_rules, notes, api_keys, video_id=vid)
+        existing_title = snippet.get("title", "")
+        part_num = detect_part_number(existing_title, snippet.get("description", ""))
+        notes = f"Existing Title: {existing_title}\nExisting Description: {snippet.get('description', '')}\nTranscript: {fetch_video_transcript(vid) or 'Unavailable'}"
+        seo = generate_seo(skill_rules, notes, api_keys, video_id=vid, part_num=part_num)
         snippet.update({"title": seo.yt_title[:100], "description": seo.yt_description, "tags": seo.yt_tags})
         youtube.videos().update(part="snippet", body={"id": vid, "snippet": snippet}).execute()
         processed["yt"].append(vid)
@@ -445,7 +475,8 @@ def sync_instagram(skill_rules, processed, mode, api_keys):
         mid = post["id"]
         if mid in processed["ig"] or count >= batch_cap:
             continue
-        seo = generate_seo(skill_rules, f"Instagram Reel existing caption: {post.get('caption', '')}", api_keys)
+        existing_cap = post.get("caption", "")
+        seo = generate_seo(skill_rules, f"Instagram Reel existing caption: {existing_cap}", api_keys, part_num=detect_part_number(existing_cap))
         processed["ig"].append(mid)
         save_processed(processed)
         append_ig_caption(f"### Reel ({post.get('permalink', mid)})\n```text\n{seo.ig_caption}\n```")
