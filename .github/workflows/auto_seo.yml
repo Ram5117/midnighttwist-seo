@@ -1,64 +1,76 @@
-name: After Hour Tales - SEO Generator
+name: After Hour Tales SEO Manager
 
 on:
+  release:
+    types: [published]
+  schedule:
+    - cron: '*/15 * * * *'
   workflow_dispatch:
     inputs:
-      story_topic:
-        description: 'Story topic, working title, or core twist'
+      mode:
+        description: 'Choose SEO update scope (for existing videos)'
         required: true
-        type: string
-      story_script:
-        description: 'Short script, transcript, or scene summary'
-        required: true
-        type: string
-      platform:
-        description: 'Target platform (both, youtube, instagram)'
-        required: false
-        default: 'both'
+        default: 'new_only'
         type: choice
         options:
-          - both
-          - youtube
-          - instagram
+          - new_only
+          - resume_all
+          - all_videos
+      video_ids:
+        description: 'Optional: YouTube Video ID(s) or link(s) to force-regenerate'
+        required: false
+        default: ''
+        type: string
+      release_tag:
+        description: 'Optional: Specific GitHub Release tag to publish to YT & IG'
+        required: false
+        default: ''
+        type: string
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: after-hour-tales-publisher
+  cancel-in-progress: false
 
 jobs:
-  generate-seo:
+  manage-seo:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout SEO repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
-      - name: Install Python dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install google-genai pyyaml
+      - name: Install dependencies
+        run: pip install google-genai pydantic google-api-python-client google-auth requests youtube-transcript-api
 
-      - name: Clone external agent skill repositories
-        run: |
-          mkdir -p external_skills
-          git clone --depth 1 https://github.com/social-media-skills/skills.git external_skills/social-media-skills || true
-          git clone --depth 1 https://github.com/kostja94/marketing-skills.git external_skills/marketing-skills || true
-
-      - name: Run SEO generator script
+      - name: Run SEO Skill Updater
         env:
+          RUN_MODE: ${{ github.event.inputs.mode || 'new_only' }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || github.event.inputs.release_tag || '' }}
+          TARGET_VIDEO_IDS: ${{ github.event.inputs.video_ids || '' }}
+          SKILL_REPOS: 'social-media-skills/skills,kostja94/marketing-skills'
+          SKILL_FILTER: ''
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          STORY_TOPIC: ${{ github.event.inputs.story_topic }}
-          STORY_SCRIPT: ${{ github.event.inputs.story_script }}
-          TARGET_PLATFORM: ${{ github.event.inputs.platform }}
-        run: |
-          python seo_runner.py
+          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          IG_ACCOUNT_ID: ${{ secrets.IG_ACCOUNT_ID }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+        run: python seo_updater.py
 
-      - name: Upload SEO output artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: after-hour-tales-seo
-          path: output/seo_bundle.md
-          retention-days: 14
+      - name: Save updated state to repo
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add processed.json ig_seo_captions.md 2>/dev/null || true
+          if ! git diff --quiet || ! git diff --staged --quiet; then
+            git commit -m "Update video SEO state"
+            git pull --rebase origin main || true
+            git push
+          fi
