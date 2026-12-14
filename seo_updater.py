@@ -8,6 +8,7 @@ from google.genai import types
 from pydantic import BaseModel
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
+from googleapiclient.http import MediaFileUpload
 
 
 RELEVANT_KEYWORDS = (
@@ -82,6 +83,14 @@ def get_api_keys() -> list[str]:
     return keys
 
 
+def github_headers() -> dict:
+    headers = {"Accept": "application/vnd.github+json"}
+    gh_token = os.environ.get("GITHUB_TOKEN", "").strip()
+    if gh_token:
+        headers["Authorization"] = f"Bearer {gh_token}"
+    return headers
+
+
 def fetch_repo_skills(repo: str, headers: dict, custom_filter: list[str]) -> list[str]:
     tree_url = f"https://api.github.com/repos/{repo}/git/trees/HEAD?recursive=1"
     tree_res = requests.get(tree_url, headers=headers, timeout=15)
@@ -136,11 +145,7 @@ def load_all_external_skills() -> str:
         if k.strip()
     ]
 
-    headers = {"Accept": "application/vnd.github+json"}
-    gh_token = os.environ.get("GITHUB_TOKEN")
-    if gh_token:
-        headers["Authorization"] = f"Bearer {gh_token}"
-
+    headers = github_headers()
     all_chunks = []
     for repo in repos:
         try:
@@ -173,8 +178,12 @@ def fetch_video_transcript(video_id: str) -> str:
 def load_processed():
     if os.path.exists("processed.json"):
         with open("processed.json", "r", encoding="utf-8") as f:
-            return json.load(f)
-    return {"yt": [], "ig": []}
+            data = json.load(f)
+            data.setdefault("yt", [])
+            data.setdefault("ig", [])
+            data.setdefault("releases", [])
+            return data
+    return {"yt": [], "ig": [], "releases": []}
 
 
 def save_processed(data):
@@ -186,8 +195,21 @@ def append_ig_caption(entry: str):
     file_exists = os.path.exists("ig_seo_captions.md")
     with open("ig_seo_captions.md", "a", encoding="utf-8") as f:
         if not file_exists:
-            f.write("# Ready-to-Paste Instagram Captions\n\n")
+            f.write("# Published & Ready-to-Paste Social SEO Log\n\n")
         f.write(entry + "\n")
+
+
+def upload_video_to_gemini(client, local_video_path: str):
+    uploaded = client.files.upload(file=local_video_path)
+    for _ in range(30):
+        info = client.files.get(name=uploaded.name)
+        state_name = getattr(info.state, "name", str(info.state)).upper()
+        if "ACTIVE" in state_name:
+            return info
+        if "FAILED" in state_name:
+            raise RuntimeError(f"Gemini video processing failed: {state_name}")
+        time.sleep(3)
+    return uploaded
 
 
 def generate_seo(
@@ -195,6 +217,7 @@ def generate_seo(
     raw_notes: str,
     api_keys: list[str],
     video_id: str | None = None,
+    local_video_path: str | None = None,
 ) -> VideoSEO:
     prompt = (
         "Follow the SEO and social media skill rules below to generate optimized "
@@ -217,48 +240,310 @@ def generate_seo(
     last_error = None
     for key_idx, api_key in enumerate(api_keys, start=1):
         client = genai.Client(api_key=api_key)
-        for model_name in MODELS_TO_TRY:
-            payloads = []
-            if video_id:
-                yt_url = f"https://www.youtube.com/watch?v={video_id}"
-                payloads.append(
-                    [types.Part.from_uri(file_uri=yt_url, mime_type="video/mp4"), prompt]
-                )
-            payloads.append(prompt)
+        uploaded_file = None
 
-            for content_payload in payloads:
-                try:
-                    response = client.models.generate_content(
-                        model=model_name,
-                        contents=content_payload,
-                        config={
-                            "response_mime_type": "application/json",
-                            "response_schema": VideoSEO,
-                        },
+        if local_video_path and os.path.exists(local_video_path):
+            try:
+                uploaded_file = upload_video_to_gemini(client, local_video_path)
+            except Exception as exc:
+                print(f"Video file upload fallback on Key #{key_idx}: {exc}")
+
+        try:
+            for model_name in MODELS_TO_TRY:
+                payloads = []
+                if uploaded_file:
+                    payloads.append([uploaded_file, prompt])
+                elif video_id:
+                    yt_url = f"https://www.youtube.com/watch?v={video_id}"
+                    payloads.append(
+                        [types.Part.from_uri(file_uri=yt_url, mime_type="video/mp4"), prompt]
                     )
-                    seo = VideoSEO.model_validate_json(response.text)
-                    seo.yt_description = enforce_opening_phrase(seo.yt_description)
-                    seo.ig_caption = enforce_opening_phrase(seo.ig_caption)
-                    return seo
-                except Exception as exc:
-                    last_error = exc
-                    err_str = str(exc).lower()
-                    if isinstance(content_payload, list) and (
-                        "400" in err_str
-                        or "invalid_argument" in err_str
-                        or "permission" in err_str
-                        or "unsupported" in err_str
-                    ):
-                        print(f"Video URL unsupported on {model_name}, retrying with transcript...")
-                        continue
+                payloads.append(prompt)
 
-                    if any(code in err_str for code in FALLBACK_ERROR_KEYWORDS):
-                        print(f"Skipping Key #{key_idx} ({model_name}): {exc}")
-                        time.sleep(4)
-                        break
-                    raise
+                for content_payload in payloads:
+                    try:
+                        response = client.models.generate_content(
+                            model=model_name,
+                            contents=content_payload,
+                            config={
+                                "response_mime_type": "application/json",
+                                "response_schema": VideoSEO,
+                            },
+                        )
+                        seo = VideoSEO.model_validate_json(response.text)
+                        seo.yt_description = enforce_opening_phrase(seo.yt_description)
+                        seo.ig_caption = enforce_opening_phrase(seo.ig_caption)
+                        if (
+                            "#shorts" not in seo.yt_title.lower()
+                            and "#shorts" not in seo.yt_description.lower()
+                        ):
+                            seo.yt_description = f"{seo.yt_description.rstrip()}\n\n#Shorts"
+                        return seo
+                    except Exception as exc:
+                        last_error = exc
+                        err_str = str(exc).lower()
+                        if isinstance(content_payload, list) and (
+                            "400" in err_str
+                            or "invalid_argument" in err_str
+                            or "permission" in err_str
+                            or "unsupported" in err_str
+                        ):
+                            print(f"Video input unsupported on {model_name}, retrying with text notes...")
+                            continue
+
+                        if any(code in err_str for code in FALLBACK_ERROR_KEYWORDS):
+                            print(f"Skipping Key #{key_idx} ({model_name}): {exc}")
+                            time.sleep(4)
+                            break
+                        raise
+        finally:
+            if uploaded_file:
+                try:
+                    client.files.delete(name=uploaded_file.name)
+                except Exception:
+                    pass
 
     raise QuotaExhaustedError(f"All Gemini keys and fallback models hit limits: {last_error}")
+
+
+def get_youtube_client():
+    creds = Credentials(
+        token=None,
+        refresh_token=os.environ["YT_REFRESH_TOKEN"],
+        token_uri="https://oauth2.googleapis.com/token",
+        client_id=os.environ["YT_CLIENT_ID"],
+        client_secret=os.environ["YT_CLIENT_SECRET"],
+    )
+    return build("youtube", "v3", credentials=creds)
+
+
+def upload_youtube_short(youtube, local_video_path: str, seo: VideoSEO) -> str:
+    media = MediaFileUpload(
+        local_video_path,
+        mimetype="video/mp4",
+        chunksize=5 * 1024 * 1024,
+        resumable=True,
+    )
+    request = youtube.videos().insert(
+        part="snippet,status",
+        body={
+            "snippet": {
+                "title": seo.yt_title[:100],
+                "description": seo.yt_description,
+                "tags": seo.yt_tags,
+                "categoryId": "24",
+            },
+            "status": {
+                "privacyStatus": "public",
+                "selfDeclaredMadeForKids": False,
+            },
+        },
+        media_body=media,
+    )
+    response = None
+    while response is None:
+        _, response = request.next_chunk()
+    return response["id"]
+
+
+def get_ig_base_url(token: str) -> str:
+    return (
+        "https://graph.instagram.com/v21.0"
+        if token.startswith("IG")
+        else "https://graph.facebook.com/v21.0"
+    )
+
+
+def publish_instagram_reel(
+    ig_id: str,
+    ig_token: str,
+    base_url: str,
+    video_url: str,
+    caption: str,
+) -> tuple[str, str]:
+    create_res = requests.post(
+        f"{base_url}/{ig_id}/media",
+        data={
+            "media_type": "REELS",
+            "video_url": video_url,
+            "caption": caption,
+            "share_to_feed": "true",
+            "access_token": ig_token,
+        },
+        timeout=30,
+    ).json()
+
+    container_id = create_res.get("id")
+    if not container_id:
+        raise RuntimeError(f"Instagram container creation failed: {create_res}")
+
+    for _ in range(20):
+        time.sleep(15)
+        status_res = requests.get(
+            f"{base_url}/{container_id}",
+            params={"fields": "status_code,status", "access_token": ig_token},
+            timeout=15,
+        ).json()
+        status = status_res.get("status_code")
+        if status == "FINISHED":
+            break
+        if status in ("ERROR", "EXPIRED"):
+            raise RuntimeError(f"Instagram Reel processing failed: {status_res}")
+
+    pub_res = requests.post(
+        f"{base_url}/{ig_id}/media_publish",
+        data={"creation_id": container_id, "access_token": ig_token},
+        timeout=30,
+    ).json()
+
+    media_id = pub_res.get("id")
+    if not media_id:
+        raise RuntimeError(f"Instagram Reel publish failed: {pub_res}")
+
+    permalink = media_id
+    try:
+        time.sleep(4)
+        info_res = requests.get(
+            f"{base_url}/{media_id}",
+            params={"fields": "permalink", "access_token": ig_token},
+            timeout=15,
+        ).json()
+        permalink = info_res.get("permalink", media_id)
+    except Exception:
+        pass
+
+    return media_id, permalink
+
+
+def download_asset(download_url: str, dest_path: str):
+    with requests.get(download_url, stream=True, timeout=180) as resp:
+        resp.raise_for_status()
+        with open(dest_path, "wb") as f:
+            for chunk in resp.iter_content(chunk_size=1024 * 512):
+                if chunk:
+                    f.write(chunk)
+
+
+def delete_github_release(repo_slug: str, release_id: int, tag_name: str):
+    headers = github_headers()
+    try:
+        requests.delete(
+            f"https://api.github.com/repos/{repo_slug}/releases/{release_id}",
+            headers=headers,
+            timeout=15,
+        )
+        if tag_name:
+            encoded_tag = requests.utils.quote(tag_name, safe="")
+            requests.delete(
+                f"https://api.github.com/repos/{repo_slug}/git/refs/tags/{encoded_tag}",
+                headers=headers,
+                timeout=15,
+            )
+        print(f"Cleaned up temporary GitHub Release '{tag_name}'.")
+    except Exception as exc:
+        print(f"Warning: could not delete temporary release '{tag_name}': {exc}")
+
+
+def process_release_event(skill_rules, processed, api_keys) -> bool:
+    repo_slug = os.environ.get("GITHUB_REPOSITORY", "Ram5117/midnighttwist-seo").strip()
+    release_tag = os.environ.get("RELEASE_TAG", "").strip()
+    headers = github_headers()
+
+    releases_to_check = []
+    if release_tag:
+        encoded_tag = requests.utils.quote(release_tag, safe="")
+        res = requests.get(
+            f"https://api.github.com/repos/{repo_slug}/releases/tags/{encoded_tag}",
+            headers=headers,
+            timeout=20,
+        )
+        res.raise_for_status()
+        releases_to_check.append(res.json())
+    else:
+        res = requests.get(
+            f"https://api.github.com/repos/{repo_slug}/releases",
+            params={"per_page": 5},
+            headers=headers,
+            timeout=20,
+        )
+        if res.status_code == 200:
+            releases_to_check.extend(res.json())
+
+    youtube = get_youtube_client()
+    ig_id = os.environ.get("IG_ACCOUNT_ID", "").strip()
+    ig_token = os.environ.get("IG_ACCESS_TOKEN", "").strip()
+    handled_any = False
+
+    for rel in reversed(releases_to_check):
+        rel_id = str(rel.get("id", ""))
+        tag_name = rel.get("tag_name", "")
+        if not rel_id or rel_id in processed["releases"]:
+            continue
+
+        video_assets = [
+            a for a in rel.get("assets", [])
+            if a.get("name", "").lower().endswith((".mp4", ".mov"))
+        ]
+        if not video_assets:
+            continue
+
+        rel_notes = rel.get("body", "") or rel.get("name", "")
+        all_assets_published = True
+
+        for asset in video_assets:
+            asset_name = asset["name"]
+            download_url = asset["browser_download_url"]
+            local_path = f"/tmp/{rel_id}_{asset_name}"
+
+            try:
+                print(f"Downloading release asset '{asset_name}' from tag '{tag_name}'...")
+                download_asset(download_url, local_path)
+
+                raw_notes = (
+                    f"Release Title/Notes: {rel_notes}\n"
+                    f"Video Filename: {asset_name}\n"
+                    "Instruction: Watch the attached video carefully to extract the exact thriller plot."
+                )
+                seo = generate_seo(
+                    skill_rules,
+                    raw_notes,
+                    api_keys,
+                    local_video_path=local_path,
+                )
+
+                yt_video_id = upload_youtube_short(youtube, local_path, seo)
+                processed["yt"].append(yt_video_id)
+                print(f"Published YouTube Short [https://youtube.com/shorts/{yt_video_id}]: {seo.yt_title}")
+
+                ig_permalink = "Skipped (IG secrets missing)"
+                if ig_id and ig_token:
+                    base_url = get_ig_base_url(ig_token)
+                    ig_media_id, ig_permalink = publish_instagram_reel(
+                        ig_id, ig_token, base_url, download_url, seo.ig_caption
+                    )
+                    processed["ig"].append(ig_media_id)
+                    print(f"Published Instagram Reel [{ig_permalink}]")
+
+                append_ig_caption(
+                    f"### {seo.yt_title}\n"
+                    f"- **YouTube Short:** https://youtube.com/shorts/{yt_video_id}\n"
+                    f"- **Instagram Reel:** {ig_permalink}\n"
+                    f"```text\n{seo.ig_caption}\n```"
+                )
+                handled_any = True
+            except Exception:
+                all_assets_published = False
+                raise
+            finally:
+                if os.path.exists(local_path):
+                    os.remove(local_path)
+
+        if all_assets_published:
+            processed["releases"].append(rel_id)
+            save_processed(processed)
+            delete_github_release(repo_slug, int(rel_id), tag_name)
+
+    return handled_any
 
 
 def get_channel_video_ids(youtube, max_videos=150):
@@ -286,133 +571,4 @@ def get_channel_video_ids(youtube, max_videos=150):
     return video_ids
 
 
-def sync_youtube(skill_rules, processed, mode, api_keys):
-    creds = Credentials(
-        token=None,
-        refresh_token=os.environ["YT_REFRESH_TOKEN"],
-        token_uri="https://oauth2.googleapis.com/token",
-        client_id=os.environ["YT_CLIENT_ID"],
-        client_secret=os.environ["YT_CLIENT_SECRET"],
-    )
-    youtube = build("youtube", "v3", credentials=creds)
-
-    target_raw = os.environ.get("TARGET_VIDEO_IDS", "")
-    target_ids = [
-        vid for vid in (extract_video_id(x) for x in target_raw.split(",")) if vid
-    ]
-
-    if target_ids:
-        processed["yt"] = [v for v in processed["yt"] if v not in target_ids]
-        save_processed(processed)
-        video_ids = list(reversed(target_ids))
-        batch_cap = len(target_ids)
-        print(f"Force-regenerating {len(target_ids)} specific video(s): {', '.join(target_ids)}")
-    else:
-        if mode == "all_videos":
-            processed["yt"] = []
-            save_processed(processed)
-
-        fetch_limit = 150 if mode in ("all_videos", "resume_all") else 10
-        batch_cap = 20 if mode in ("all_videos", "resume_all") else 5
-        video_ids = get_channel_video_ids(youtube, max_videos=fetch_limit)
-
-    updated_count = 0
-
-    for video_id in reversed(video_ids):
-        if video_id in processed["yt"]:
-            continue
-        if updated_count >= batch_cap:
-            print(f"Reached batch cap ({batch_cap} videos). Run 'resume_all' next to continue.")
-            break
-
-        vid_res = youtube.videos().list(part="snippet", id=video_id).execute()
-        if not vid_res.get("items"):
-            print(f"Video ID not found on YouTube: {video_id}")
-            continue
-
-        snippet = vid_res["items"][0]["snippet"]
-        transcript = fetch_video_transcript(video_id)
-        raw_notes = (
-            f"Existing Title: {snippet.get('title', '')}\n"
-            f"Existing Description: {snippet.get('description', '')}\n"
-            f"Spoken Video Transcript: {transcript or 'Not available; rely on the attached video.'}"
-        )
-
-        seo = generate_seo(skill_rules, raw_notes, api_keys, video_id=video_id)
-
-        snippet["title"] = seo.yt_title[:100]
-        snippet["description"] = seo.yt_description
-        snippet["tags"] = seo.yt_tags
-
-        youtube.videos().update(
-            part="snippet",
-            body={"id": video_id, "snippet": snippet},
-        ).execute()
-
-        processed["yt"].append(video_id)
-        save_processed(processed)
-        append_ig_caption(f"### {seo.yt_title} (`{video_id}`)\n```text\n{seo.ig_caption}\n```")
-
-        updated_count += 1
-        print(f"[{updated_count}] Updated YouTube SEO [{video_id}]: {seo.yt_title}")
-        time.sleep(12)
-
-
-def sync_instagram(skill_rules, processed, mode, api_keys):
-    ig_id = os.environ.get("IG_ACCOUNT_ID")
-    ig_token = os.environ.get("IG_ACCESS_TOKEN")
-    if not ig_id or not ig_token:
-        return
-
-    if mode == "all_videos":
-        processed["ig"] = []
-        save_processed(processed)
-
-    fetch_limit = 50 if mode in ("all_videos", "resume_all") else 10
-    batch_cap = 15 if mode in ("all_videos", "resume_all") else 5
-
-    res = requests.get(
-        f"https://graph.facebook.com/v21.0/{ig_id}/media",
-        params={
-            "fields": "id,caption,permalink",
-            "limit": fetch_limit,
-            "access_token": ig_token,
-        },
-        timeout=15,
-    ).json()
-
-    updated_count = 0
-    for post in reversed(res.get("data", [])):
-        media_id = post["id"]
-        if media_id in processed["ig"]:
-            continue
-        if updated_count >= batch_cap:
-            break
-
-        seo = generate_seo(
-            skill_rules,
-            f"Instagram Reel caption: {post.get('caption', '')}",
-            api_keys,
-        )
-        processed["ig"].append(media_id)
-        save_processed(processed)
-        append_ig_caption(
-            f"### Reel ({post.get('permalink', media_id)})\n```text\n{seo.ig_caption}\n```"
-        )
-
-        updated_count += 1
-        print(f"[{updated_count}] Generated Instagram SEO [{media_id}]")
-        time.sleep(12)
-
-
-if __name__ == "__main__":
-    run_mode = os.environ.get("RUN_MODE", "new_only")
-    api_keys = get_api_keys()
-    skill_rules = load_all_external_skills()
-    processed = load_processed()
-
-    try:
-        sync_youtube(skill_rules, processed, run_mode, api_keys)
-        sync_instagram(skill_rules, processed, run_mode, api_keys)
-    except QuotaExhaustedError as exc:
-        print(f"Paused safely due to Gemini quota limit: {exc}")
+def sync_youtube(skill_rules, p
