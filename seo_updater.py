@@ -43,6 +43,7 @@ class VideoSEO(BaseModel):
     yt_description: str
     yt_tags: list[str]
     ig_caption: str
+    hashtags: list[str]
 
 
 def extract_video_id(raw: str) -> str:
@@ -56,33 +57,53 @@ def extract_video_id(raw: str) -> str:
     return item.split("?")[0].split("&")[0].split("/")[0].strip()
 
 
-def detect_part_number(*texts: str) -> str | None:
+def detect_episode_number(*texts: str) -> str | None:
     combined = " ".join(t for t in texts if t)
     match = re.search(r"\b(?:part|pt|ep|episode)\s*[-_#:.]?\s*(\d+)\b", combined, re.IGNORECASE)
     return match.group(1) if match else None
 
 
-def enforce_part_number(title: str, part_num: str | None) -> str:
-    if not part_num:
-        return title[:100]
-    target = f"(Part {part_num})"
-    pattern = re.compile(r"\(?\b(?:part\vert{}pt\vert{}ep\vert{}episode)\s*[-_#:.]?\s*\d+\b\)?", re.IGNORECASE)
-    if pattern.search(title):
-        updated = pattern.sub(target, title, count=1)
+def normalize_episode_wording(text: str) -> str:
+    return re.sub(r"\b(?:part|pt|ep)\.?\s*[-_#:.]?\s*(\d+)\b", r"Episode \1", text, flags=re.IGNORECASE)
+
+
+def clean_yt_title(title: str, ep_num: str | None) -> str:
+    cleaned = re.sub(r"\s*#\w+", "", title).strip()
+    pattern = re.compile(r"\(?\b(?:part\vert{}pt\vert{}ep\vert{}episode)\s*[-_#:.]?\s*(\d+)\b\)?", re.IGNORECASE)
+    if ep_num:
+        target = f"(Episode {ep_num})"
+        cleaned = pattern.sub(target, cleaned, count=1) if pattern.search(cleaned) else f"{cleaned.rstrip()} {target}"
     else:
-        updated = f"{title.rstrip()} {target}"
-    return updated[:100]
+        cleaned = pattern.sub(lambda m: f"(Episode {m.group(1)})", cleaned)
+    return re.sub(r"\s{2,}", " ", cleaned).strip()[:100]
 
 
-def enforce_opening_phrase(text: str, prefix: str = "In this town") -> str:
-    cleaned = text.strip()
+def format_hashtags(raw_tags: list[str], is_yt: bool = True) -> str:
+    tags = []
+    for t in raw_tags:
+        clean = re.sub(r"[^a-zA-Z0-9_]", "", t.lstrip("#"))
+        if clean and clean.lower() not in ("short", "shorts"):
+            tags.append(f"#{clean}")
+    for default in ("AfterHourTales", "Thriller", "HorrorStories", "AnimatedStory"):
+        if not any(x.lower() == f"#{default.lower()}" for x in tags):
+            tags.append(f"#{default}")
+    if is_yt:
+        tags.insert(0, "#Shorts")
+    return " ".join(tags[:8])
+
+
+def finalize_body_text(text: str, raw_tags: list[str], is_yt: bool = True, prefix: str = "In this town") -> str:
+    cleaned = normalize_episode_wording(text.strip())
+    cleaned = re.sub(r"(?:\n+\s*#\w+(?:\s+#\w+)*\s*)$", "", cleaned).strip()
     if not cleaned:
-        return f"{prefix}..."
-    if cleaned.lower().startswith(prefix.lower()):
-        return prefix + cleaned[len(prefix):]
-    if cleaned[0].isupper() and not cleaned.startswith(("I ", "I'")):
-        cleaned = cleaned[0].lower() + cleaned[1:]
-    return f"{prefix}, {cleaned}"
+        cleaned = f"{prefix}..."
+    elif cleaned.lower().startswith(prefix.lower()):
+        cleaned = prefix + cleaned[len(prefix):]
+    else:
+        if cleaned[0].isupper() and not cleaned.startswith(("I ", "I'")):
+            cleaned = cleaned[0].lower() + cleaned[1:]
+        cleaned = f"{prefix}, {cleaned}"
+    return f"{cleaned}\n\n{format_hashtags(raw_tags, is_yt=is_yt)}"
 
 
 def get_api_keys() -> list[str]:
@@ -190,11 +211,11 @@ def upload_video_to_gemini(client, path: str):
     return uploaded
 
 
-def generate_seo(skill_rules: str, raw_notes: str, api_keys: list[str], video_id: str | None = None, local_video_path: str | None = None, part_num: str | None = None) -> VideoSEO:
-    part_rule = (
-        f"6. MANDATORY PART NUMBER: This video is Part {part_num}. You MUST include '(Part {part_num})' in yt_title and mention Part {part_num} in ig_caption. NEVER use any other part number."
-        if part_num else
-        "6. PART NUMBER RULE: No part number was provided in the file metadata. Do NOT invent or guess a part number like '(Part 2)' or '(Part 3)' unless the video's spoken audio or on-screen text explicitly states that exact part number."
+def generate_seo(skill_rules: str, raw_notes: str, api_keys: list[str], video_id: str | None = None, local_video_path: str | None = None, ep_num: str | None = None) -> VideoSEO:
+    ep_rule = (
+        f"6. MANDATORY EPISODE NUMBER: This video is Episode {ep_num}. You MUST include '(Episode {ep_num})' in yt_title and say 'Episode {ep_num}' (NEVER 'Part' or 'Ep')."
+        if ep_num else
+        "6. EPISODE NAMING RULE: Always write 'Episode X' (e.g. '(Episode 2)') and NEVER 'Part' or 'Ep'. Do NOT invent an episode number unless the video's audio or on-screen text explicitly states it."
     )
     prompt = (
         "Follow the SEO and social media skill rules below to generate optimized YouTube Shorts and "
@@ -205,7 +226,9 @@ def generate_seo(skill_rules: str, raw_notes: str, api_keys: list[str], video_id
         "3. IGNORE generic upload dates or filenames—never invent a plot from a date.\n"
         "4. Build suspense without spoiling the final twist.\n"
         "5. EVERY YouTube description and Instagram caption MUST start with 'In this town' (e.g. 'In this town, ...').\n"
-        f"{part_rule}\n\n"
+        f"{ep_rule}\n"
+        "7. TITLE HASHTAG RULE: NEVER put '#shorts', '#short', or ANY '#' hashtag inside yt_title.\n"
+        "8. HASHTAGS RULE: Provide 5-7 relevant story/thriller hashtags in 'hashtags'.\n\n"
         f"=== EXTERNAL GITHUB SKILLS ===\n{skill_rules}\n\n"
         f"=== VIDEO METADATA & TRANSCRIPT ===\n{raw_notes}"
     )
@@ -237,11 +260,9 @@ def generate_seo(skill_rules: str, raw_notes: str, api_keys: list[str], video_id
                             config={"response_mime_type": "application/json", "response_schema": VideoSEO},
                         )
                         seo = VideoSEO.model_validate_json(res.text)
-                        seo.yt_title = enforce_part_number(seo.yt_title, part_num)
-                        seo.yt_description = enforce_opening_phrase(seo.yt_description)
-                        seo.ig_caption = enforce_opening_phrase(seo.ig_caption)
-                        if "#shorts" not in seo.yt_title.lower() and "#shorts" not in seo.yt_description.lower():
-                            seo.yt_description = f"{seo.yt_description.rstrip()}\n\n#Shorts"
+                        seo.yt_title = clean_yt_title(seo.yt_title, ep_num)
+                        seo.yt_description = finalize_body_text(seo.yt_description, seo.hashtags, is_yt=True)
+                        seo.ig_caption = finalize_body_text(seo.ig_caption, seo.hashtags, is_yt=False)
                         return seo
                     except Exception as exc:
                         last_error = exc
@@ -371,9 +392,9 @@ def process_release_event(skill_rules, processed, api_keys) -> bool:
             name = asset["name"]
             url = asset["browser_download_url"]
             local_path = f"/tmp/{rel_id}_{name}"
-            part_num = detect_part_number(name, tag_name, rel_notes)
+            ep_num = detect_episode_number(name, tag_name, rel_notes)
             try:
-                print(f"Downloading '{name}' from '{tag_name}' (Detected Part: {part_num or 'None'})...")
+                print(f"Downloading '{name}' from '{tag_name}' (Detected Episode: {ep_num or 'None'})...")
                 with requests.get(url, stream=True, timeout=180) as r:
                     r.raise_for_status()
                     with open(local_path, "wb") as f:
@@ -386,7 +407,7 @@ def process_release_event(skill_rules, processed, api_keys) -> bool:
                     f"Release Notes: {rel_notes}\nFilename: {name}\nWatch the attached video carefully for the plot.",
                     api_keys,
                     local_video_path=local_path,
-                    part_num=part_num,
+                    ep_num=ep_num,
                 )
                 yt_id = upload_youtube_short(youtube, local_path, seo)
                 processed["yt"].append(yt_id)
@@ -444,9 +465,9 @@ def sync_youtube(skill_rules, processed, mode, api_keys):
             continue
         snippet = items[0]["snippet"]
         existing_title = snippet.get("title", "")
-        part_num = detect_part_number(existing_title, snippet.get("description", ""))
+        ep_num = detect_episode_number(existing_title, snippet.get("description", ""))
         notes = f"Existing Title: {existing_title}\nExisting Description: {snippet.get('description', '')}\nTranscript: {fetch_video_transcript(vid) or 'Unavailable'}"
-        seo = generate_seo(skill_rules, notes, api_keys, video_id=vid, part_num=part_num)
+        seo = generate_seo(skill_rules, notes, api_keys, video_id=vid, ep_num=ep_num)
         snippet.update({"title": seo.yt_title[:100], "description": seo.yt_description, "tags": seo.yt_tags})
         youtube.videos().update(part="snippet", body={"id": vid, "snippet": snippet}).execute()
         processed["yt"].append(vid)
@@ -476,7 +497,7 @@ def sync_instagram(skill_rules, processed, mode, api_keys):
         if mid in processed["ig"] or count >= batch_cap:
             continue
         existing_cap = post.get("caption", "")
-        seo = generate_seo(skill_rules, f"Instagram Reel existing caption: {existing_cap}", api_keys, part_num=detect_part_number(existing_cap))
+        seo = generate_seo(skill_rules, f"Instagram Reel existing caption: {existing_cap}", api_keys, ep_num=detect_episode_number(existing_cap))
         processed["ig"].append(mid)
         save_processed(processed)
         append_ig_caption(f"### Reel ({post.get('permalink', mid)})\n```text\n{seo.ig_caption}\n```")
