@@ -169,3 +169,43 @@ animated thriller story, trapped in a simulation mystery, creepy town mystery, g
 
 #thrillerstory #afterhourtales #scarystories #mystery #animationhorror #creepystories #Thriller #HorrorStories
 ```
+### He Thought His Dad Betrayed Him... (Episode 4)
+- **YouTube Short:** https://youtube.com/shorts/ajHNNXL_AL0
+- **Instagram Reel:** Ready to paste
+```text
+In this town, opening any red door erases you forever. When Toby sees his father standing next to Warden Reed as a deadly crusher sequence begins, betrayal seems obvious. Discover the truth before the Core reaches 99% in Episode 4.
+
+roblox horror story, scary thriller short, roblox mystery story, animated horror story, plot twist story, scary roblox animation, creepy town mystery, suspense reel, roblox thriller episode 4, dark mystery series
+
+#Thriller #hashtagsThrillerMysteryRobloxStoryScaryStoryRobloxHorrorAfterHourTales #AfterHourTales #HorrorStories #AnimatedStory
+```
+### The Secret Train Behind the Red Door (Episode 3)
+- **YouTube Short:** https://youtube.com/shorts/EXSUIUYOdDY
+- **Instagram Reel:** Ready to paste
+```text
+In this town, opening any red door erases you forever. Episode 3 takes Toby underground onto the Sector 1 Express alongside Maya, a hacker hunting for her own missing brother. As Warden Reed traps them with cleaner bots, a terrifying truth about the blue quartz mine comes to light—and nothing prepares them for who is waiting on the platform. Follow @AfterHourTales so you do not miss what happens next! #roblox #robloxstories #thriller #mystery #animatedstory #suspense
+
+roblox thriller story, animated mystery short, red door mystery series, underground train escape, memory wipe mystery, roblox horror animation, scary roblox story, suspenseful short story, plot twist animation, after hour tales
+
+#roblox #robloxstories #thriller #mystery #animatedstory #suspense #AfterHourTales #HorrorStories
+```
+### The Secret Behind The Red Door (Episode 2)
+- **YouTube Short:** https://youtube.com/shorts/jR7fM3OSeSQ
+- **Instagram Reel:** Ready to paste
+```text
+In this town, opening the forbidden red door comes with a fatal price: total erasure. In Episode 2, Toby and his family desperately fight the countdown to save their memories, only to uncover a horrifying revelation about the world they thought they knew. Can they survive what comes next?
+
+animated horror story, scary thriller short, red door mystery, memory wipe thriller, creepy town mystery, suspense story short, plot twist animation, scary mystery story, dark sci fi thriller, after hour tales episode 2
+
+#AfterHourTales #HorrorStories #ThrillerAnimation #ScaryStories #MysteryReels #PlotTwist #Thriller #AnimatedStory
+```
+### The Secret Beneath the Red Doors (Episode 2)
+- **YouTube Short:** https://youtube.com/shorts/2fFrt4rdHwM
+- **Instagram Reel:** Ready to paste
+```text
+In this town, touching a red door means being wiped from existence and forgotten by everyone you love. Toby refused to let his sister disappear without answers, following a hidden underground loophole into the dark. Watch Episode 2 to see the terrifying truth unfold. Follow @AfterHourTales for more.
+
+animated horror story, scary thriller short, creepy town mystery, red door urban legend, plot twist story, roblox horror story, suspense short story, erased from existence mystery, midnight thriller tale, dark mystery story
+
+#thriller #scarystories #creepy #mystery #robloxstories #afterhourtales #HorrorStories #AnimatedStory
+```
